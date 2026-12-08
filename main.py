@@ -19,12 +19,22 @@ from quantum_validator import POLICY_VERSION
 
 @asynccontextmanager
 async def lifespan(app):
+    if os.getenv('RAILWAY_ENVIRONMENT_ID') and not config.API_KEY:
+        raise RuntimeError('Set QUANTUMSHIELD_API_KEY in Railway service variables before deployment')
     init_db()
     yield
 
 
 app = FastAPI(title='QuantumShield', description='Evidence-based TLS inventory and PQC migration assessment', version=POLICY_VERSION, lifespan=lifespan)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=os.getenv('QUANTUMSHIELD_ALLOWED_HOSTS', 'localhost,127.0.0.1,::1,testserver').split(','))
+railway_domain = os.getenv('RAILWAY_PUBLIC_DOMAIN')
+allowed_hosts = [host.strip() for host in os.getenv(
+    'QUANTUMSHIELD_ALLOWED_HOSTS', 'localhost,127.0.0.1,::1,testserver'
+).split(',') if host.strip()]
+if os.getenv('RAILWAY_ENVIRONMENT_ID'):
+    allowed_hosts.append('healthcheck.railway.app')
+if railway_domain:
+    allowed_hosts.append(railway_domain)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
 
 @app.middleware('http')
@@ -33,7 +43,10 @@ async def security(request: Request, call_next):
         if config.API_KEY and not hmac.compare_digest(request.headers.get('x-api-key', '').encode(), config.API_KEY.encode()):
             return JSONResponse({'detail': 'A valid API key is required'}, status_code=401)
         origin = request.headers.get('origin')
-        if origin and origin != f'{request.url.scheme}://{request.url.netloc}':
+        allowed_origin = f'{request.url.scheme}://{request.url.netloc}'
+        if railway_domain and request.url.netloc == railway_domain:
+            allowed_origin = f'https://{railway_domain}'
+        if origin and origin != allowed_origin:
             return JSONResponse({'detail': 'Cross-origin API requests are disabled'}, status_code=403)
     response = await call_next(request)
     response.headers['X-Content-Type-Options'] = 'nosniff'

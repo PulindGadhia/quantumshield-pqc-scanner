@@ -78,6 +78,19 @@ docker compose up --build
 
 Compose binds the dashboard to loopback and keeps the database in a named volume. This project is designed for local, single-user use.
 
+### Railway
+
+Create a single service from this GitHub repository. Railway builds the Dockerfile and uses `/health` from `railway.toml`. Set these variables before deploying:
+
+| Variable | Value |
+| --- | --- |
+| `PORT` | `8000` |
+| `QUANTUMSHIELD_API_KEY` | A strong random secret. The dashboard prompts for this key. |
+| `QUANTUMSHIELD_ALLOW_PRIVATE_TARGETS` | `false` |
+| `RAILWAY_RUN_UID` | `0`, required for the Railway volume mounted as root |
+
+Attach a volume at `/app/data` to keep SQLite scan history across deploys. Generate a Railway domain on port 8000. The app recognizes Railway's assigned domain for HTTPS requests. Use a single replica with SQLite.
+
 ## Development
 
 ```bash
