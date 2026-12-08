@@ -5,3 +5,12 @@ __pycache__/
 *.db
 *.sqlite3
 .env
+.venv/
+.pytest_cache/
+data/
+test-results/
+*.db-*
+*.sqlite3-*
+.env.*
+!.env.example
+.DS_Store

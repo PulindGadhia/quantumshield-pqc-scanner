@@ -1,111 +1,48 @@
-"""
-Dashboard Router
-----------------
-GET /api/dashboard/stats   — Aggregated statistics for the dashboard
-GET /api/dashboard/summary — Quick status summary
-"""
-
+"""Dashboard summaries exclude failed scans from risk averages."""
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends
-from sqlalchemy.orm import Session
 from sqlalchemy import func
-from typing import List
+from sqlalchemy.orm import Session
 
 from db import get_db, ScanResult
+from scan import _scan_to_dict
+from quantum_validator import POLICY_VERSION
 
 router = APIRouter()
 
 
-@router.get("/stats", summary="Dashboard statistics")
+@router.get('/stats')
 def get_stats(db: Session = Depends(get_db)):
     total = db.query(ScanResult).count()
-
-    if total == 0:
-        return _empty_stats()
-
-    compliant      = db.query(ScanResult).filter(ScanResult.is_compliant == True).count()
-    high_risk      = db.query(ScanResult).filter(ScanResult.risk_level == "HIGH").count()
-    medium_risk    = db.query(ScanResult).filter(ScanResult.risk_level == "MEDIUM").count()
-    low_risk       = db.query(ScanResult).filter(ScanResult.risk_level == "LOW").count()
-
-    fully_qs       = db.query(ScanResult).filter(ScanResult.quantum_status == "FULLY_QUANTUM_SAFE").count()
-    transitional   = db.query(ScanResult).filter(ScanResult.quantum_status == "TRANSITIONAL").count()
-    not_ready      = db.query(ScanResult).filter(ScanResult.quantum_status == "NOT_PQC_READY").count()
-
-    avg_risk       = db.query(func.avg(ScanResult.risk_score)).scalar() or 0.0
-
-    # TLS version distribution
-    tls_dist = db.query(ScanResult.tls_version, func.count(ScanResult.id)).group_by(ScanResult.tls_version).all()
-
-    # Cert type distribution
-    cert_dist = db.query(ScanResult.cert_type, func.count(ScanResult.id)).group_by(ScanResult.cert_type).all()
-
-    # Recent high-risk scans
-    recent_high = db.query(ScanResult).filter(
-        ScanResult.risk_level == "HIGH"
-    ).order_by(ScanResult.scanned_at.desc()).limit(5).all()
-
-    return {
-        "total_scans"        : total,
-        "compliant_count"    : compliant,
-        "compliance_pct"     : round((compliant / total) * 100, 1) if total else 0,
-        "avg_risk_score"     : round(float(avg_risk), 1),
-
-        "risk_distribution"  : {
-            "HIGH"  : high_risk,
-            "MEDIUM": medium_risk,
-            "LOW"   : low_risk,
-        },
-        "quantum_distribution": {
-            "FULLY_QUANTUM_SAFE": fully_qs,
-            "TRANSITIONAL"      : transitional,
-            "NOT_PQC_READY"     : not_ready,
-        },
-        "tls_distribution"   : dict(tls_dist),
-        "cert_type_distribution": dict(cert_dist),
-
-        "recent_high_risk"   : [
-            {
-                "id"            : s.id,
-                "target"        : s.target,
-                "risk_level"    : s.risk_level,
-                "risk_score"    : s.risk_score,
-                "quantum_status": s.quantum_status,
-                "scanned_at"    : s.scanned_at.isoformat() if s.scanned_at else None,
-            }
-            for s in recent_high
-        ],
-
-        "pqc_readiness_pct"  : round((fully_qs / total) * 100, 1) if total else 0,
-    }
+    successful = db.query(ScanResult).filter(ScanResult.scan_error.is_(None))
+    assessed = successful.count()
+    def distribution(column):
+        return {k or 'UNKNOWN': v for k, v in db.query(column, func.count(ScanResult.id)).group_by(column).all()}
+    quantum = {k: 0 for k in ['PQC_OBSERVED', 'TRANSITIONAL', 'NOT_PQC_READY', 'UNKNOWN']}
+    quantum.update(distribution(ScanResult.quantum_status))
+    risk = {k: 0 for k in ['HIGH', 'MEDIUM', 'LOW', 'UNKNOWN']}
+    risk.update(distribution(ScanResult.risk_level))
+    average = successful.with_entities(func.avg(ScanResult.risk_score)).scalar()
+    now = datetime.now(timezone.utc)
+    expiry_limit = (now + timedelta(days=30)).isoformat()
+    trends = db.query(func.date(ScanResult.scanned_at), func.count(ScanResult.id), func.avg(ScanResult.risk_score)).filter(
+        ScanResult.scanned_at >= now - timedelta(days=30)).group_by(func.date(ScanResult.scanned_at)).all()
+    return {'total_scans': total, 'successful_scans': assessed, 'failed_scans': total-assessed,
+        'policy_version': POLICY_VERSION,
+        'invalid_certificates': successful.filter(ScanResult.cert_valid.is_(False)).count(),
+        'unique_targets': db.query(ScanResult.target, ScanResult.port).distinct().count(),
+        'avg_risk_score': round(average, 1) if average is not None else None,
+        'expiring_certificates': successful.filter(ScanResult.cert_expiry <= expiry_limit, ScanResult.cert_expiry != 'UNKNOWN').count(),
+        'risk_distribution': risk, 'quantum_distribution': quantum,
+        'tls_distribution': distribution(ScanResult.tls_version),
+        'cert_type_distribution': distribution(ScanResult.cert_type),
+        'recent_scans': [_scan_to_dict(s) for s in db.query(ScanResult).order_by(ScanResult.id.desc()).limit(6)],
+        'trend': [{'date': date, 'scans': count, 'avg_risk': round(avg, 1) if avg is not None else None} for date, count, avg in trends],
+        'compliant_count': 0, 'compliance_pct': 0, 'pqc_readiness_pct': 0}
 
 
-@router.get("/summary", summary="Quick health summary")
+@router.get('/summary')
 def get_summary(db: Session = Depends(get_db)):
-    total    = db.query(ScanResult).count()
-    high     = db.query(ScanResult).filter(ScanResult.risk_level == "HIGH").count()
-    compliant = db.query(ScanResult).filter(ScanResult.is_compliant == True).count()
-
-    if total == 0:
-        return {"status": "NO_DATA", "message": "No scans performed yet."}
-
-    if compliant == total:
-        return {"status": "ALL_COMPLIANT", "total": total, "high_risk": high}
-    elif high > 0:
-        return {"status": "ACTION_REQUIRED", "total": total, "high_risk": high, "compliant": compliant}
-    else:
-        return {"status": "TRANSITIONAL", "total": total, "high_risk": high, "compliant": compliant}
-
-
-def _empty_stats():
-    return {
-        "total_scans"        : 0,
-        "compliant_count"    : 0,
-        "compliance_pct"     : 0,
-        "avg_risk_score"     : 0,
-        "risk_distribution"  : {"HIGH": 0, "MEDIUM": 0, "LOW": 0},
-        "quantum_distribution": {"FULLY_QUANTUM_SAFE": 0, "TRANSITIONAL": 0, "NOT_PQC_READY": 0},
-        "tls_distribution"   : {},
-        "cert_type_distribution": {},
-        "recent_high_risk"   : [],
-        "pqc_readiness_pct"  : 0,
-    }
+    stats = get_stats(db)
+    return {'status': 'NO_DATA' if not stats['total_scans'] else 'REVIEW_REQUIRED',
+            'total': stats['total_scans'], 'high_risk': stats['risk_distribution']['HIGH'], 'failed': stats['failed_scans']}

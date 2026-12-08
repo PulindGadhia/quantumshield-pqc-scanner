@@ -1,78 +1,63 @@
-"""
-Database Module — SQLite via SQLAlchemy
-Handles connection, session management, and table creation.
-"""
+"""SQLite persistence with explicit transactions and independent request sessions."""
+from datetime import datetime, timezone
+from pathlib import Path
 
-from sqlalchemy import (
-    create_engine, Column, Integer, String, Float,
-    Boolean, Text, DateTime, JSON
-)
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker
-from datetime import datetime
+from sqlalchemy import create_engine, Column, Integer, String, Float, Boolean, Text, DateTime, JSON, event
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import declarative_base, sessionmaker
 
-DATABASE_URL = "sqlite:///./quantum_cbom.db"
+from config import DATABASE_URL
 
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+url = make_url(DATABASE_URL)
+if url.get_backend_name() != 'sqlite':
+    raise ValueError('This release supports SQLite database URLs only')
+if url.database and url.database != ':memory:':
+    Path(url.database).parent.mkdir(parents=True, exist_ok=True)
+engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False, "timeout": 30})
+
+
+@event.listens_for(engine, "connect")
+def configure_sqlite(connection, _):
+    connection.execute('PRAGMA journal_mode=WAL')
+    connection.execute('PRAGMA foreign_keys=ON')
+
+
+SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 Base = declarative_base()
 
 
-# ── ORM Models ────────────────────────────────────────────────────────────────
-
 class ScanResult(Base):
-    __tablename__ = "scan_results"
-
-    id               = Column(Integer, primary_key=True, index=True)
-    target           = Column(String, index=True)
-    port             = Column(Integer, default=443)
-    scanned_at       = Column(DateTime, default=datetime.utcnow)
-
-    # TLS Details
-    tls_version      = Column(String)
-    cipher_suite     = Column(String)
-    key_exchange     = Column(String)
-    signature_alg    = Column(String)
-    cert_type        = Column(String)
-    key_size         = Column(Integer)
-    cert_expiry      = Column(String)
-    cert_subject     = Column(String)
-    cert_issuer      = Column(String)
-    cert_valid       = Column(Boolean)
-
-    # Classification
-    quantum_status   = Column(String)   # NOT_PQC_READY | TRANSITIONAL | FULLY_QUANTUM_SAFE
-    risk_level       = Column(String)   # HIGH | MEDIUM | LOW
-    risk_score       = Column(Float)
-    is_compliant     = Column(Boolean, default=False)
-
-    # Structured output
-    cbom_json        = Column(JSON)
-    remediation      = Column(JSON)
-    badge_issued     = Column(Boolean, default=False)
-
-    scan_error       = Column(Text, nullable=True)
-
-
-class Certificate(Base):
-    __tablename__ = "pqc_certificates"
-
-    id               = Column(Integer, primary_key=True, index=True)
-    scan_id          = Column(Integer, index=True)
-    target           = Column(String)
-    issued_at        = Column(DateTime, default=datetime.utcnow)
-    expires_at       = Column(DateTime)
+    __tablename__ = 'scan_results_v2'
+    id = Column(Integer, primary_key=True)
+    target = Column(String, index=True, nullable=False)
+    port = Column(Integer, nullable=False)
+    scanned_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+    tls_version = Column(String)
+    cipher_suite = Column(String)
+    key_exchange = Column(String)
+    signature_alg = Column(String)
+    cert_type = Column(String)
+    key_size = Column(Integer)
+    cert_expiry = Column(String)
+    cert_subject = Column(String)
+    cert_issuer = Column(String)
+    cert_valid = Column(Boolean)
+    quantum_status = Column(String, index=True)
+    risk_level = Column(String, index=True)
+    risk_score = Column(Float, nullable=True)
+    is_compliant = Column(Boolean, default=False)
+    badge_issued = Column(Boolean, default=False)
+    scan_error = Column(Text, nullable=True)
+    cbom_json = Column(JSON)
+    details_json = Column(JSON)
     certificate_json = Column(JSON)
-    badge_svg        = Column(Text)
+    remediation = Column(JSON)
 
 
 def init_db():
-    Base.metadata.create_all(bind=engine)
+    Base.metadata.create_all(engine)
 
 
 def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+    with SessionLocal() as session:
+        yield session

@@ -1,0 +1,8 @@
+CycloneDX JSON schemas copied from the official specification 1.6 release:
+https://github.com/CycloneDX/specification/tree/1.6/schema
+
+Copyright OWASP Foundation and CycloneDX contributors.
+Licensed under the Apache License, Version 2.0.
+https://www.apache.org/licenses/LICENSE-2.0
+
+Files: bom-1.6.schema.json, spdx.schema.json, jsf-0.82.schema.json

@@ -1,0 +1,17 @@
+services:
+  quantumshield:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - quantumshield-data:/app/data
+    environment:
+      QUANTUMSHIELD_API_KEY: ${QUANTUMSHIELD_API_KEY:-}
+      QUANTUMSHIELD_ALLOW_PRIVATE_TARGETS: "false"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+volumes:
+  quantumshield-data:

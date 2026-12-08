@@ -1,251 +1,113 @@
-"""
-Advanced Quantum Safety Validator
----------------------------------
-Enhanced with:
-- AI-based scoring hook
-- HNDL (Harvest Now Decrypt Later) risk indicator
-- Migration simulation support
-- Improved classification engine
-"""
-
+"""Versioned, deterministic policy. Unknown evidence never becomes a passing result."""
 from dataclasses import dataclass, field
-from typing import List
-import random
+from typing import Optional
+import re
 
-# Optional ML model
-try:
-    from ml_model import predict_risk
-    ML_AVAILABLE = True
-except:
-    ML_AVAILABLE = False
+POLICY_VERSION = "2.2.0"
 
-
-# ─────────────────────────────────────────────────────────────
-# Algorithm Registries
-# ─────────────────────────────────────────────────────────────
-
-PQC_KEM_ALGORITHMS = {
-    "ML-KEM",
-    "KYBER",
-    "CRYSTALS-KYBER",
-}
-
-PQC_SIGNATURE_ALGORITHMS = {
-    "ML-DSA",
-    "DILITHIUM",
-    "CRYSTALS-DILITHIUM",
-    "SLH-DSA",
-    "SPHINCS+",
-    "FALCON",
-    "NTRU",
-}
-
-SHOR_VULNERABLE = {
-    "RSA", "ECC", "ECDSA", "ECDHE", "DHE", "DH", "DSA",
-    "ED25519", "ED448",
-}
-
-DEPRECATED_TLS = {"SSLV2", "SSLV3", "TLSV1", "TLSV1.0", "TLSV1.1"}
-
-
-# ─────────────────────────────────────────────────────────────
-# Result Object
-# ─────────────────────────────────────────────────────────────
 
 @dataclass
 class QuantumValidationResult:
     quantum_status: str
     risk_level: str
-    risk_score: float
-    is_compliant: bool
-
-    ai_confidence: float = 0.0
-    hndl_exposure: str = "LOW"  # LOW | MEDIUM | HIGH
-
-    findings: List[str] = field(default_factory=list)
-    remediation: List[str] = field(default_factory=list)
-
-    migration_projection: dict = field(default_factory=dict)
+    risk_score: Optional[float]
+    is_compliant: bool = False
+    hndl_exposure: str = "UNKNOWN"
+    findings: list = field(default_factory=list)
+    remediation: list = field(default_factory=list)
+    score_breakdown: list = field(default_factory=list)
+    evidence_complete: bool = False
+    policy_version: str = POLICY_VERSION
 
 
-# ─────────────────────────────────────────────────────────────
-# Main Validator
-# ─────────────────────────────────────────────────────────────
+def _algorithm_name(name):
+    return re.sub(r'[-_+\s]', '', (name or '').upper())
 
-def validate_quantum_safety(
-    tls_version: str,
-    cipher_suite: str,
-    key_exchange: str,
-    signature_alg: str,
-    cert_type: str,
-    key_size: int,
-    days_until_expiry: int = 365,
-) -> QuantumValidationResult:
 
-    findings: List[str] = []
-    remediation: List[str] = []
-    risk_score = 0.0
+def is_pqc_kem(name):
+    return bool(re.fullmatch(r'(?:X25519|SECP256R1|SECP384R1|P256|P384)?(?:MLKEM(?:512|768|1024)?|(?:CRYSTALS)?KYBER(?:512|768|1024)?)', _algorithm_name(name)))
 
-    tls_upper    = (tls_version or "").upper()
-    kex_upper    = (key_exchange or "").upper()
-    sig_upper    = (signature_alg or "").upper()
-    cert_upper   = (cert_type or "").upper()
-    cipher_upper = (cipher_suite or "").upper()
 
-    # ───────────────────────────────
-    # 1️⃣ TLS Version
-    # ───────────────────────────────
+def is_pqc_signature(name):
+    return bool(re.fullmatch(r'(?:MLDSA(?:44|65|87)?|SLHDSA(?:(?:SHA2|SHAKE)(?:128|192|256)[SF])?|(?:CRYSTALS)?DILITHIUM[235]?|SPHINCS)', _algorithm_name(name)))
 
-    if any(dep in tls_upper for dep in DEPRECATED_TLS):
-        findings.append(f"CRITICAL: Deprecated TLS version in use: {tls_version}")
-        remediation.append("Upgrade immediately to TLS 1.3.")
-        risk_score += 35
-    elif "1.2" in tls_upper:
-        findings.append("WARNING: TLS 1.2 detected.")
-        remediation.append("Upgrade to TLS 1.3.")
-        risk_score += 10
 
-    # ───────────────────────────────
-    # 2️⃣ Key Exchange
-    # ───────────────────────────────
+def is_classical_signature(name):
+    normalized = _algorithm_name(name)
+    return normalized in {'RSA', 'RSASSAPSS', 'RSAENCRYPTION', 'DSA', 'ECDSA', 'ED25519', 'ED448'} or bool(
+        re.fullmatch(r'(?:(?:MD5|SHA(?:1|224|256|384|512))WITHRSAENCRYPTION|(?:ECDSA|DSA)WITHSHA(?:1|224|256|384|512))', normalized))
 
-    kex_is_pqc = any(k in kex_upper for k in PQC_KEM_ALGORITHMS)
-    kex_is_classical = any(k in kex_upper for k in SHOR_VULNERABLE)
-    kex_is_hybrid = "HYBRID" in kex_upper or "+" in key_exchange
 
-    if kex_is_pqc:
-        findings.append(f"PASS: PQC KEM detected: {key_exchange}")
-    elif kex_is_hybrid:
-        findings.append(f"INFO: Hybrid key exchange: {key_exchange}")
-        remediation.append("Plan full migration to pure ML-KEM.")
-        risk_score += 15
-    elif kex_is_classical:
-        findings.append(f"FAIL: Classical key exchange vulnerable to Shor: {key_exchange}")
-        remediation.append("Replace with ML-KEM (FIPS 203).")
-        risk_score += 40
+def validate_quantum_safety(tls_version, cipher_suite, key_exchange, signature_alg,
+                            cert_type, key_size, days_until_expiry=None,
+                            cert_valid=True, scan_error=None):
+    result = QuantumValidationResult("UNKNOWN", "UNKNOWN", None)
+    if scan_error or tls_version in (None, "", "UNKNOWN"):
+        result.findings.append("UNKNOWN: Scan did not collect a complete TLS handshake; no risk score was assigned.")
+        result.remediation.append("Check DNS, network reachability and TLS configuration, then retry.")
+        return result
 
-    # ───────────────────────────────
-    # 3️⃣ Signature
-    # ───────────────────────────────
+    def add(points, finding, action=None):
+        result.findings.append(finding)
+        result.score_breakdown.append({"reason": finding, "points": points})
+        if action and action not in result.remediation:
+            result.remediation.append(action)
 
-    sig_is_pqc = any(s in sig_upper for s in PQC_SIGNATURE_ALGORITHMS)
-    sig_is_classical = any(s in sig_upper for s in SHOR_VULNERABLE)
-
-    if sig_is_pqc:
-        findings.append(f"PASS: PQC signature detected: {signature_alg}")
-    elif sig_is_classical:
-        findings.append(f"FAIL: Classical signature vulnerable to Shor: {signature_alg}")
-        remediation.append("Replace with ML-DSA (FIPS 204) or SLH-DSA (FIPS 205).")
-        risk_score += 30
-
-    # ───────────────────────────────
-    # 4️⃣ Key Size
-    # ───────────────────────────────
-
-    if "RSA" in cert_upper:
-        if key_size < 2048:
-            findings.append("CRITICAL: RSA key size too small.")
-            remediation.append("Upgrade to RSA-4096 or migrate to PQC.")
-            risk_score += 25
-        elif key_size < 4096:
-            risk_score += 10
-
-    if "ECC" in cert_upper and key_size < 256:
-        findings.append("CRITICAL: Weak ECC curve.")
-        remediation.append("Use P-384+ or migrate to PQC.")
-        risk_score += 20
-
-    # ───────────────────────────────
-    # 5️⃣ Cipher Strength
-    # ───────────────────────────────
-
-    if "AES_128" in cipher_upper:
-        findings.append("WARNING: AES-128 weak against Grover (effective 64-bit).")
-        remediation.append("Upgrade to AES-256.")
-        risk_score += 10
-    elif "AES_256" in cipher_upper or "CHACHA20" in cipher_upper:
-        findings.append("PASS: Symmetric cipher is quantum-resilient.")
-
-    # ───────────────────────────────
-    # 6️⃣ Certificate Expiry
-    # ───────────────────────────────
-
-    if days_until_expiry <= 0:
-        findings.append("CRITICAL: Certificate expired.")
-        remediation.append("Renew immediately.")
-        risk_score += 20
-    elif days_until_expiry <= 30:
-        findings.append("WARNING: Certificate expiring soon.")
-        risk_score += 10
-
-    # ───────────────────────────────
-    # 7️⃣ Harvest Now Decrypt Later Risk
-    # ───────────────────────────────
-
-    if kex_is_classical or sig_is_classical:
-        hndl_exposure = "HIGH"
-        findings.append("HNDL RISK: Traffic could be harvested and decrypted once quantum computers mature.")
-    elif kex_is_hybrid:
-        hndl_exposure = "MEDIUM"
+    tls = (tls_version or "").upper()
+    kex = (key_exchange or "UNKNOWN").upper()
+    sig = (signature_alg or "UNKNOWN").upper()
+    cert = (cert_type or "UNKNOWN").upper()
+    cipher = (cipher_suite or "UNKNOWN").upper().replace("_", "-")
+    pq_kex, pq_sig, pq_key = is_pqc_kem(kex), is_pqc_signature(sig), is_pqc_signature(cert)
+    classical_kex = kex in {'RSA', 'ECDHE', 'DHE', 'ECDH', 'DH', 'X25519', 'X448'}
+    classical_key = cert in {'RSA', 'ECC', 'ECDSA', 'DSA', 'ED25519', 'ED448'}
+    classical_sig = is_classical_signature(sig)
+    classical_auth = classical_key or classical_sig
+    if tls in {"SSLV2", "SSLV3", "TLSV1", "TLSV1.0", "TLSV1.1"}:
+        add(40, "CRITICAL: Legacy TLS protocol negotiated.", "Disable legacy TLS and enable TLS 1.3.")
+    elif tls == "TLSV1.2":
+        add(10, "WARNING: TLS 1.2 negotiated.", "Prefer TLS 1.3 and evaluate a supported PQC hybrid deployment.")
+    elif tls == "TLSV1.3":
+        add(0, "PASS: TLS 1.3 negotiated; this alone does not prove PQC protection.")
     else:
-        hndl_exposure = "LOW"
-
-    # ───────────────────────────────
-    # 8️⃣ AI-Based Risk Scoring (Optional)
-    # ───────────────────────────────
-
-    if ML_AVAILABLE:
-        try:
-            ml_score = predict_risk(
-                tls13=1 if "1.3" in tls_upper else 0,
-                key_size=key_size or 2048,
-                classical=1 if kex_is_classical else 0,
-            )
-            risk_score = float(ml_score)
-            ai_confidence = round(random.uniform(0.85, 0.97), 2)
-        except:
-            ai_confidence = 0.0
+        add(15, "UNKNOWN: Unrecognized TLS version.")
+    if pq_kex:
+        add(0, "PASS: PQC-capable key exchange observed.")
+        result.hndl_exposure = "LOW"
+    elif classical_kex:
+        add(40, "FAIL: Classical key exchange is vulnerable to a sufficiently capable quantum computer.", "Evaluate interoperable ML-KEM hybrid key exchange and verify the negotiated group.")
+        result.hndl_exposure = "HIGH"
     else:
-        ai_confidence = 0.0
-
-    risk_score = min(risk_score, 100.0)
-
-    # ───────────────────────────────
-    # 9️⃣ Migration Simulator
-    # ───────────────────────────────
-
-    projected_after = max(risk_score - 35, 5)
-    migration_projection = {
-        "before": round(risk_score, 1),
-        "after_hybrid_tls": round(projected_after, 1),
-        "risk_reduction": round(risk_score - projected_after, 1),
-    }
-
-    # ───────────────────────────────
-    # 🔟 Final Classification
-    # ───────────────────────────────
-
-    if kex_is_pqc and sig_is_pqc and risk_score < 20:
-        quantum_status = "FULLY_QUANTUM_SAFE"
-        risk_level = "LOW"
-        is_compliant = True
-    elif risk_score < 50:
-        quantum_status = "TRANSITIONAL"
-        risk_level = "MEDIUM"
-        is_compliant = False
+        add(20, "UNKNOWN: Negotiated key exchange is not observable with this scanner.", "Verify the negotiated TLS group using server telemetry or a PQC-capable inspection tool.")
+    if classical_auth:
+        add(30, "FAIL: Classical certificate authentication remains quantum-vulnerable.", "Inventory certificate dependencies and plan migration to supported ML-DSA or SLH-DSA authentication.")
+    elif pq_sig and pq_key:
+        add(0, "PASS: PQC signature and certificate public key observed.")
     else:
-        quantum_status = "NOT_PQC_READY"
-        risk_level = "HIGH"
-        is_compliant = False
-
-    return QuantumValidationResult(
-        quantum_status=quantum_status,
-        risk_level=risk_level,
-        risk_score=round(risk_score, 1),
-        is_compliant=is_compliant,
-        ai_confidence=ai_confidence,
-        hndl_exposure=hndl_exposure,
-        findings=findings,
-        remediation=remediation,
-        migration_projection=migration_projection,
-    )
+        add(15, "UNKNOWN: Certificate authentication algorithm could not be assessed.")
+    if re.search(r'MD5|SHA-?1(?!\d)', sig):
+        add(30, 'CRITICAL: Certificate uses an obsolete signature hash.', 'Replace certificates signed with MD5 or SHA-1.')
+    if cert == "RSA" and key_size < 2048 or cert in ("ECC", "ECDSA") and key_size < 256 or cert == "DSA":
+        add(30, "CRITICAL: Weak or obsolete certificate public key.", "Replace weak keys and certificates; stronger classical keys still require a PQC migration plan.")
+    implicit_cbc = re.search(r'(?:^|-)(?:AES|CAMELLIA|ARIA)\d+-(?:SHA\d*|MD5)$', cipher)
+    if implicit_cbc or any(x in cipher for x in ("RC4", "3DES", "DES-CBC", "NULL", "EXPORT", "CBC")):
+        add(25, "CRITICAL: Legacy cipher construction observed.", "Use modern AEAD cipher suites.")
+    if "AES-128" in cipher or "AES128" in cipher:
+        add(5, "INFO: AES-128 observed; assess AES-256 for long-term security margins.")
+    if not cert_valid:
+        add(40, "CRITICAL: Certificate trust, hostname, or validity verification failed.", "Correct the certificate chain, hostname and validity period; retry with trusted verification.")
+    if days_until_expiry is not None and days_until_expiry < 0:
+        add(20, "CRITICAL: Certificate is expired.", "Renew the certificate immediately.")
+    elif days_until_expiry is not None and days_until_expiry <= 30:
+        add(10, "WARNING: Certificate expires within 30 days.", "Schedule certificate renewal.")
+    result.evidence_complete = (pq_kex or classical_kex) and (classical_sig or pq_sig) and (classical_key or pq_key)
+    if pq_kex and pq_sig and pq_key:
+        result.quantum_status = "PQC_OBSERVED"
+    elif pq_kex or pq_sig or pq_key:
+        result.quantum_status = "TRANSITIONAL"
+    elif classical_kex or classical_auth:
+        result.quantum_status = "NOT_PQC_READY"
+    result.risk_score = float(min(100, sum(x["points"] for x in result.score_breakdown)))
+    result.risk_level = "HIGH" if result.risk_score >= 60 else "MEDIUM" if result.risk_score >= 30 else "LOW"
+    # Observing algorithm names does not certify a deployment or a validated module.
+    return result

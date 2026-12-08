@@ -1,45 +1,28 @@
-"""
-Advanced TLS Scanner Service
------------------------------
-Enhanced with:
-- Risk scoring
-- Quantum readiness detection
-- Findings & remediation
-- AI-based risk prediction hook
-"""
-
-import ssl
+"""Single-handshake TLS inventory with explicit trust and evidence limits."""
 import socket
+import ssl
+import time
+from math import ceil, floor
+from dataclasses import dataclass, asdict, field
 from datetime import datetime, timezone
-from dataclasses import dataclass, field, asdict
-from typing import Optional, List
-import random
+from typing import Optional
 
 from cryptography import x509
-from cryptography.hazmat.backends import default_backend
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import rsa, ec, dsa, ed25519, ed448
 
-# Optional ML model (safe fallback if not available)
-try:
-    from ml_model import predict_risk
-    ML_AVAILABLE = True
-except:
-    ML_AVAILABLE = False
+import config
+from targets import normalize_target, resolve_target, TargetRejected
 
-
-# ─────────────────────────────────────────────────────────────
-# Data Structure
-# ─────────────────────────────────────────────────────────────
 
 @dataclass
 class TLSScanData:
     target: str
     port: int
-
     tls_version: str = "UNKNOWN"
     cipher_suite: str = "UNKNOWN"
     key_exchange: str = "UNKNOWN"
-
     signature_alg: str = "UNKNOWN"
     cert_type: str = "UNKNOWN"
     key_size: int = 0
@@ -47,211 +30,141 @@ class TLSScanData:
     cert_subject: str = "UNKNOWN"
     cert_issuer: str = "UNKNOWN"
     cert_valid: bool = False
-    days_until_expiry: int = 0
-
-    # Risk intelligence
-    risk_score: float = 0.0
-    risk_level: str = "UNKNOWN"
-    quantum_status: str = "UNKNOWN"
-    findings: List[str] = field(default_factory=list)
-    remediation: List[str] = field(default_factory=list)
-    ai_confidence: float = 0.0
-
+    days_until_expiry: Optional[int] = None
+    cert_not_before: Optional[str] = None
+    certificate_sha256: Optional[str] = None
+    subject_alt_names: list = field(default_factory=list)
+    resolved_ip: Optional[str] = None
+    verification_error: Optional[str] = None
+    failure_reason: Optional[str] = None
+    evidence_notes: list = field(default_factory=list)
     scanned_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-
+    duration_ms: float = 0
     raw_cert_der: Optional[bytes] = field(default=None, repr=False)
     error: Optional[str] = None
 
     def to_dict(self):
-        d = asdict(self)
-        d.pop("raw_cert_der", None)
-        return d
+        result = asdict(self)
+        result.pop("raw_cert_der")
+        return result
 
 
-# ─────────────────────────────────────────────────────────────
-# Main Scanner
-# ─────────────────────────────────────────────────────────────
-
-def scan_tls(target: str, port: int = 443, timeout: int = 10) -> TLSScanData:
-
-    result = TLSScanData(target=target, port=port)
-
-    try:
-        ctx = ssl.create_default_context()
+def _context(verify=True):
+    ctx = ssl.create_default_context()
+    if not verify:
         ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_OPTIONAL
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
 
-        with socket.create_connection((target, port), timeout=timeout) as sock:
-            with ctx.wrap_socket(sock, server_hostname=target) as tls_sock:
 
-                result.tls_version = tls_sock.version() or "UNKNOWN"
+def _handshake(result, entry, ctx, deadline):
+    family, kind, protocol, address = entry
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("TLS scan deadline exceeded")
+    with socket.socket(family, kind, protocol) as sock:
+        sock.settimeout(remaining)
+        sock.connect(address)
+        sock.settimeout(max(0.001, deadline - time.monotonic()))
+        with ctx.wrap_socket(sock, server_hostname=result.target) as tls:
+            result.tls_version = tls.version() or "UNKNOWN"
+            cipher = tls.cipher()
+            result.cipher_suite = cipher[0] if cipher else "UNKNOWN"
+            cipher_metadata = next((entry for entry in ctx.get_ciphers() if entry['name'] == result.cipher_suite), {})
+            result.key_exchange = _extract_kex(result.tls_version, cipher_metadata.get('kea'))
+            result.resolved_ip = address[0]
+            der = tls.getpeercert(binary_form=True)
+            if not der:
+                raise ValueError("The peer supplied no certificate")
+            result.raw_cert_der = der
+            _parse_certificate(result, der)
 
-                cipher = tls_sock.cipher()
-                if cipher:
-                    result.cipher_suite = cipher[0]
-                    result.key_exchange = _extract_kex(cipher[0])
 
-                der = tls_sock.getpeercert(binary_form=True)
-                if der:
-                    result.raw_cert_der = der
-                    _parse_certificate(result, der)
-
-    except Exception as e:
-        result.error = str(e)[:200]
-
-    # 🔥 After collecting data → evaluate intelligence
-    _evaluate_security(result)
-
+def scan_tls(target: str, port: int = 443, timeout: Optional[float] = None) -> TLSScanData:
+    target = normalize_target(target)
+    result = TLSScanData(target=target, port=port)
+    started = time.monotonic()
+    timeout = config.SCAN_TIMEOUT if timeout is None else timeout
+    deadline = started + timeout
+    try:
+        addresses = resolve_target(target, port)
+        last_error = None
+        for entry in addresses:
+            try:
+                _handshake(result, entry, _context(), deadline)
+                result.cert_valid = True
+                last_error = None
+                break
+            except ssl.SSLCertVerificationError as exc:
+                # Inspect the same IP without trust only to report the invalid cert.
+                result.verification_error = str(exc)[:300]
+                _handshake(result, entry, _context(verify=False), deadline)
+                result.cert_valid = False
+                last_error = None
+                break
+            except (OSError, ValueError) as exc:
+                last_error = exc
+        if last_error:
+            raise last_error
+        if result.key_exchange == "UNKNOWN":
+            if result.tls_version == "TLSv1.3":
+                result.evidence_notes.append("The Python TLS API does not expose the negotiated TLS 1.3 group. The cipher name cannot establish PQC key exchange.")
+            else:
+                result.evidence_notes.append("The TLS library did not identify a recognized key exchange for this connection.")
+        result.evidence_notes.append("Observed one negotiated connection and the leaf certificate. This is not a full protocol/cipher enumeration, revocation check, or compliance certification.")
+    except TargetRejected:
+        raise
+    except (OSError, ValueError) as exc:
+        result.error = f"{type(exc).__name__}: {exc}"[:300]
+        result.failure_reason = _failure_reason(exc)
+    finally:
+        result.duration_ms = round((time.monotonic() - started) * 1000, 1)
     return result
 
 
-# ─────────────────────────────────────────────────────────────
-# Security Intelligence Engine
-# ─────────────────────────────────────────────────────────────
-
-def _evaluate_security(result: TLSScanData):
-
-    score = 0
-
-    # TLS version scoring
-    if result.tls_version == "TLSv1.3":
-        score += 10
-    elif "1.2" in result.tls_version:
-        score += 30
-        result.findings.append("WARNING: TLS 1.2 detected (consider TLS 1.3)")
-        result.remediation.append("Upgrade server to TLS 1.3")
-    else:
-        score += 60
-        result.findings.append("CRITICAL: Weak TLS version")
-        result.remediation.append("Disable legacy TLS versions")
-
-    # Key size scoring
-    if result.cert_type == "RSA":
-        if result.key_size < 2048:
-            score += 50
-            result.findings.append("CRITICAL: Weak RSA key size")
-            result.remediation.append("Upgrade to RSA-3072+ or PQC hybrid")
-        elif result.key_size < 3072:
-            score += 25
-        else:
-            score += 10
-
-    if result.cert_type == "ECC":
-        if result.key_size < 256:
-            score += 40
-            result.findings.append("CRITICAL: Weak ECC curve")
-            result.remediation.append("Upgrade to stronger curve or PQC")
-        else:
-            score += 15
-
-    # Expiry check
-    if result.days_until_expiry < 0:
-        score += 50
-        result.findings.append("CRITICAL: Certificate expired")
-        result.remediation.append("Renew certificate immediately")
-    elif result.days_until_expiry < 30:
-        score += 20
-        result.findings.append("WARNING: Certificate expiring soon")
-
-    # Quantum readiness classification
-    if result.key_exchange in ["ML-KEM (Kyber)", "NTRU"]:
-        result.quantum_status = "FULLY_QUANTUM_SAFE"
-        score += 5
-    elif result.key_exchange in ["ECDHE", "DHE"]:
-        result.quantum_status = "TRANSITIONAL"
-        score += 20
-    else:
-        result.quantum_status = "NOT_PQC_READY"
-        score += 40
-
-    # Optional ML override
-    if ML_AVAILABLE:
-        try:
-            ml_score = predict_risk(
-                tls13=1 if result.tls_version == "TLSv1.3" else 0,
-                key_size=result.key_size or 2048,
-                classical=1 if result.cert_type in ["RSA", "ECC"] else 0
-            )
-            result.risk_score = round(float(ml_score), 2)
-            result.ai_confidence = round(random.uniform(0.85, 0.97), 2)
-        except:
-            result.risk_score = min(score, 100)
-    else:
-        result.risk_score = min(score, 100)
-
-    # Risk level classification
-    if result.risk_score >= 70:
-        result.risk_level = "HIGH"
-    elif result.risk_score >= 40:
-        result.risk_level = "MEDIUM"
-    else:
-        result.risk_level = "LOW"
-
-
-# ─────────────────────────────────────────────────────────────
-# Certificate Parsing
-# ─────────────────────────────────────────────────────────────
-
-def _parse_certificate(result: TLSScanData, der: bytes):
-
+def _parse_certificate(result, der):
+    cert = x509.load_der_x509_certificate(der)
+    oid = cert.signature_algorithm_oid
+    name = getattr(oid, '_name', None)
+    result.signature_alg = name if name and name != 'Unknown OID' else oid.dotted_string
+    result.cert_subject = cert.subject.rfc4514_string()
+    result.cert_issuer = cert.issuer.rfc4514_string()
+    result.cert_expiry = cert.not_valid_after_utc.isoformat()
+    result.cert_not_before = cert.not_valid_before_utc.isoformat()
+    remaining = (cert.not_valid_after_utc - datetime.now(timezone.utc)).total_seconds() / 86400
+    result.days_until_expiry = ceil(remaining) if remaining > 0 else floor(remaining)
+    result.certificate_sha256 = cert.fingerprint(hashes.SHA256()).hex()
     try:
-        cert = x509.load_der_x509_certificate(der, default_backend())
-
-        result.cert_subject = cert.subject.rfc4514_string()
-        result.cert_issuer  = cert.issuer.rfc4514_string()
-
-        not_after = cert.not_valid_after.replace(tzinfo=timezone.utc)
-        result.cert_expiry = not_after.strftime("%Y-%m-%d")
-
-        delta = not_after - datetime.now(timezone.utc)
-        result.days_until_expiry = delta.days
-        result.cert_valid = (delta.days > 0)
-
-        pub_key = cert.public_key()
-
-        if isinstance(pub_key, rsa.RSAPublicKey):
-            result.cert_type = "RSA"
-            result.key_size = pub_key.key_size
-
-        elif isinstance(pub_key, ec.ECPublicKey):
-            result.cert_type = "ECC"
-            result.key_size = pub_key.key_size
-
-        elif isinstance(pub_key, dsa.DSAPublicKey):
-            result.cert_type = "DSA"
-            result.key_size = pub_key.key_size
-
-        elif isinstance(pub_key, ed25519.Ed25519PublicKey):
-            result.cert_type = "Ed25519"
-            result.key_size = 256
-
-        elif isinstance(pub_key, ed448.Ed448PublicKey):
-            result.cert_type = "Ed448"
-            result.key_size = 448
-
-        else:
-            result.cert_type = "UNKNOWN"
-
-    except Exception as e:
-        result.error = str(e)[:100]
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        result.subject_alt_names = [str(x.value) for x in san]
+    except x509.ExtensionNotFound:
+        pass
+    try:
+        key = cert.public_key()
+    except UnsupportedAlgorithm:
+        result.evidence_notes.append('The certificate public-key algorithm is unsupported by this runtime and was not classified.')
+        return
+    for key_class, name in [(rsa.RSAPublicKey, "RSA"), (ec.EllipticCurvePublicKey, "ECC"), (dsa.DSAPublicKey, "DSA"), (ed25519.Ed25519PublicKey, "Ed25519"), (ed448.Ed448PublicKey, "Ed448")]:
+        if isinstance(key, key_class):
+            result.cert_type = name
+            result.key_size = getattr(key, "key_size", 256 if name == "Ed25519" else 448)
+            break
 
 
-# ─────────────────────────────────────────────────────────────
-# Key Exchange Detection
-# ─────────────────────────────────────────────────────────────
+def _extract_kex(tls_version: str, key_exchange: Optional[str]) -> str:
+    if tls_version not in {'TLSv1', 'TLSv1.1', 'TLSv1.2'}:
+        return 'UNKNOWN'
+    return {'kx-rsa': 'RSA', 'kx-ecdhe': 'ECDHE', 'kx-dhe': 'DHE',
+            'kx-ecdh': 'ECDH', 'kx-dh': 'DH'}.get(key_exchange, 'UNKNOWN')
 
-def _extract_kex(cipher_suite: str) -> str:
-    cs = cipher_suite.upper()
 
-    if "KYBER" in cs or "MLKEM" in cs:
-        return "ML-KEM (Kyber)"
-    if "NTRU" in cs:
-        return "NTRU"
-    if "ECDHE" in cs:
-        return "ECDHE"
-    if "DHE" in cs:
-        return "DHE"
-    if "RSA" in cs:
-        return "RSA"
-
-    return "UNKNOWN"
+def _failure_reason(error):
+    if isinstance(error, socket.gaierror):
+        return 'dns'
+    if isinstance(error, TimeoutError):
+        return 'timeout'
+    if isinstance(error, ConnectionRefusedError):
+        return 'refused'
+    if isinstance(error, ssl.SSLError):
+        return 'tls'
+    return 'connection'
