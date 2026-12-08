@@ -2,6 +2,8 @@
 
 QuantumShield is a local dashboard for inspecting HTTPS/TLS connections and planning post-quantum cryptography (PQC) migration. It checks the certificate and encryption settings seen during a connection, explains the result in plain language, and saves technical evidence for later review.
 
+The [hosted QuantumShield dashboard](https://quantumshield-production-a3e24203.up.railway.app) requires an access key from the deployment owner. You can also run your own local instance using the quick start below.
+
 ## Quick start
 
 Requirements: Python 3.11 or newer and pip. The dashboard runs without a Node build or external frontend assets.
