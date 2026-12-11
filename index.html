@@ -3,31 +3,51 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark"><title>QuantumShield — Security workspace</title>
-<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/quantumshield-mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css"><script src="/static/report-summary.js" defer></script><script src="/static/app.js" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to content</a>
 <div class="shell">
 <aside class="sidebar">
-<a class="brand" href="#overview"><span class="brand-icon"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#shield"/></svg></span><span>QuantumShield<small>SECURITY WORKSPACE</small></span></a>
-<div class="workspace-switch"><span class="workspace-avatar">Q</span><div>Personal workspace<small>Local environment</small></div><span class="workspace-lock"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#lock"/></svg></span></div>
-<div class="nav-label">WORKSPACE</div>
+<a class="brand" href="#overview">
+  <img class="brand-mark" src="/static/quantumshield-mark.svg" width="42" height="42" alt="">
+  <span class="brand-title">Quantum<span>Shield</span><small>TLS &amp; quantum readiness</small></span>
+</a>
 <nav aria-label="Main navigation">
 <button data-page="overview" class="active"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#grid"/></svg><span>Overview</span></button>
 <button data-page="scanner"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#scan"/></svg><span>Endpoint scanner</span></button>
 <button data-page="history"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#history"/></svg><span>Scan history</span></button>
 <button data-page="methodology"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#book"/></svg><span>Methodology</span></button>
 </nav>
-<div class="sidebar-bottom"><a href="/docs" target="_blank" rel="noreferrer"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#code"/></svg> API documentation <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"/></svg></a><div class="sidebar-version">QuantumShield <span>v2.2</span></div></div>
+<div class="sidebar-bottom"><a href="/docs" target="_blank" rel="noreferrer"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#code"/></svg> API documentation <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"/></svg></a><div class="sidebar-version">QuantumShield <span>v2.3</span></div></div>
 </aside>
 <main id="main-content" tabindex="-1">
-<header class="topbar"><div class="breadcrumb">Workspace <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#chevron"/></svg><strong id="breadcrumb">Overview</strong></div><div class="topbar-actions"><span id="connection-status" class="connection"><span class="status-dot"></span><span id="connection">Connecting</span></span><button id="key-button" class="icon-button" title="Set API key" aria-label="Set API key" hidden><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#key"/></svg></button><button id="theme-button" class="icon-button" aria-label="Switch to dark theme" title="Switch theme"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#moon"/></svg></button><span class="avatar" aria-label="Local workspace">QS</span></div></header>
+<header class="topbar"><div class="breadcrumb">Workspace <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#chevron"/></svg><strong id="breadcrumb">Overview</strong></div><div class="topbar-actions"><span id="connection-status" class="connection"><span class="status-dot"></span><span id="connection">Connecting</span></span><button id="key-button" class="icon-button" title="Set API key" aria-label="Set API key" hidden><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#key"/></svg></button><button id="theme-button" class="icon-button" aria-label="Switch to dark theme" title="Switch theme"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#moon"/></svg></button><span id="account-name" class="connection" hidden></span><button id="account-button" hidden>Sign in</button></div></header>
 <div class="content">
 <div id="error" role="alert" hidden></div>
 <section id="page-overview" class="page">
-<div class="page-title"><div><h1>Security overview</h1><p>Your TLS inventory and post-quantum migration priorities, in one place.</p></div><div class="title-actions"><button id="refresh-overview" class="icon-button" aria-label="Refresh overview" title="Refresh overview"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#refresh"/></svg></button><button class="primary" data-page="scanner"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#plus"/></svg> New scan</button></div></div>
-<div class="scope-line"><span><span class="scope-dot"></span> All saved assessments</span><span id="updated-at">Loading latest data…</span></div>
+<section class="launch-panel" aria-labelledby="launch-title">
+  <div class="launch-copy">
+    <p class="launch-kicker"><span></span> HTTPS &amp; post-quantum assessment</p>
+    <h1 id="launch-title">See how a website<br class="launch-break"> protects its connection.</h1>
+    <p class="launch-description">Check a website’s identity, certificate expiry, and the encryption methods used when we connect. We’ll explain what each result means and what to do next.</p>
+    <form id="quick-scan" class="quick-scan">
+      <label for="quick-target">Website address</label>
+      <div class="quick-controls">
+        <input id="quick-target" type="text" inputmode="url" placeholder="https://your-website.com" spellcheck="false" maxlength="2048" required>
+        <button class="primary" type="submit">Prepare scan <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#arrow"/></svg></button>
+      </div>
+      <p id="quick-error" class="quick-error" role="alert" hidden></p>
+    </form>
+  </div>
+  <div class="launch-art" aria-hidden="true">
+    <div class="orbit orbit-outer"><span></span></div><div class="orbit orbit-inner"><span></span></div>
+    <div class="launch-shield"><svg class="icon"><use href="/static/icons.svg#shield"/></svg></div>
+  </div>
+</section>
+<div id="overview-data">
+<div class="overview-heading"><div><h2>Assessment overview</h2><p>Saved scans, certificate alerts, and recent activity</p></div><div class="scope-line"><span id="updated-at">Loading data…</span><button id="refresh-overview" class="icon-button" aria-label="Refresh overview" title="Refresh overview"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#refresh"/></svg></button></div></div>
 <div id="stats" class="stats-grid" aria-live="polite"></div>
 <div class="analytics-grid">
 <article class="panel readiness-panel"><div class="panel-heading"><div><h2>Quantum readiness</h2><p>Classification of observed cryptography</p></div><span class="icon-muted"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#layers"/></svg></span></div><div id="readiness"></div><div class="panel-foot"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#info"/></svg><span>Unknown evidence is never counted as quantum-safe.</span></div></article>
@@ -36,15 +56,16 @@
 <div id="risk-summary" class="attention-grid"></div>
 <article class="panel recent-panel"><div class="panel-heading"><div><h2>Recent assessments</h2><p>The latest observations across your endpoints</p></div><button class="text-button" data-page="history">View history <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#arrow"/></svg></button></div><div id="recent"></div></article>
 <div class="evidence-note"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#info"/></svg><p>These are point-in-time assessments. Risk scores help prioritize review; they are not a compliance certification.</p><button class="text-button" data-page="methodology">How it works <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#arrow"/></svg></button></div>
+</div>
 </section>
 <section id="page-scanner" class="page" hidden>
-<div class="page-title"><div><div class="eyebrow">DISCOVER & ASSESS</div><h1>Endpoint scanner</h1><p>Turn a TLS handshake into a clear, actionable assessment.</p></div><span class="pill"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#lock"/></svg> Metadata only</span></div>
+<div class="page-title"><div><div class="eyebrow">DISCOVER & ASSESS</div><h1>Endpoint scanner</h1><p>Enter a website you’re allowed to check. The report explains the result and suggests next steps.</p></div><span class="pill"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#lock"/></svg> Metadata only</span></div>
 <div class="scanner-layout"><article class="panel scan-panel"><div class="panel-heading"><div><h2>Configure your scan</h2><p>Scan one endpoint or a batch of up to 10.</p></div></div><form id="scan-form">
-<div class="label-row"><label for="targets">Target endpoints</label><span id="target-count">0 / 10</span></div><textarea id="targets" rows="5" placeholder="example.com&#10;api.your-domain.com" required spellcheck="false" aria-describedby="target-help"></textarea><p id="target-help" class="field-help">Enter hostnames or IP addresses, one per line. Leave out https:// and paths.</p>
-<div class="form-row"><div><label for="port">TLS port</label><input id="port" type="number" min="1" max="65535" value="443" required></div><div class="port-note">443 is the standard port for HTTPS.</div></div>
-<div class="scan-authorization"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#shield"/></svg><span>Only scan endpoints you own or are authorized to assess.</span></div><button class="primary scan-submit" id="scan-button" type="submit"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#scan"/></svg> Run assessment</button>
+<div class="label-row"><label for="targets">Website addresses</label><span id="target-count">0 / 10</span></div><textarea id="targets" rows="5" placeholder="example.com&#10;api.your-domain.com" required spellcheck="false" aria-describedby="target-help"></textarea><p id="target-help" class="field-help">Enter one hostname or HTTPS URL per line. For a batch, all websites use the port below.</p>
+<details class="scan-options"><summary>Connection settings</summary><div class="form-row"><div><label for="port">HTTPS port</label><input id="port" type="number" min="1" max="65535" value="443" required></div><div class="port-note">Leave this at 443 for most websites.</div></div></details>
+<div class="scan-authorization"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#shield"/></svg><span>Only scan endpoints you own or are authorized to assess.</span></div><button class="primary scan-submit" id="scan-button" type="submit"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#scan"/></svg> Run scan</button>
 </form><div id="scan-progress" role="status" aria-live="polite"></div><div id="batch-results"></div></article>
-<div><article class="panel explainer"><div class="explainer-icon"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#layers"/></svg></div><h2>What the scan checks</h2><p>Every assessment includes the details behind the result.</p><ol><li><div><strong>Connection & trust</strong><p>TLS protocol, cipher, certificate validity and hostname verification.</p></div></li><li><div><strong>Cryptographic inventory</strong><p>Algorithms, key size, certificate expiry and an exportable CBOM.</p></div></li><li><div><strong>Actionable next steps</strong><p>Scoring factors, migration priorities and changes since the previous scan.</p></div></li></ol></article><div class="scope-card"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#info"/></svg><div><strong>A note on scan coverage</strong><p>TLS 1.3 key-exchange groups cannot be verified by this scanner. Affected reports clearly show this as unknown.</p><button class="text-button" data-page="methodology">Read the methodology <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#arrow"/></svg></button></div></div></div></div>
+<div><article class="panel explainer"><div class="explainer-icon"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#layers"/></svg></div><h2>What the scan checks</h2><p>Every assessment includes the details behind the result.</p><ol><li><div><strong>Connection & trust</strong><p>Whether the connection could be encrypted and whether the certificate matches the website.</p></div></li><li><div><strong>Cryptographic inventory</strong><p>When the certificate expires and what encryption methods we observed.</p></div></li><li><div><strong>Actionable next steps</strong><p>Which issues to review and when to ask your hosting provider for help.</p></div></li></ol></article><div class="scope-card"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#info"/></svg><div><strong>A note on scan coverage</strong><p>Each result describes one connection. If the scanner cannot identify how keys were agreed, the report shows that check as unknown.</p><button class="text-button" data-page="methodology">Read the methodology <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#arrow"/></svg></button></div></div></div></div>
 </section>
 <section id="page-history" class="page" hidden>
 <div class="page-title"><div><div class="eyebrow">ASSESSMENT LIBRARY</div><h1>Scan history</h1><p>Your saved evidence. Search, compare, and export assessments.</p></div><button id="export-csv"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#download"/></svg> Export CSV</button></div>
@@ -53,12 +74,32 @@
 <section id="page-methodology" class="page" hidden>
 <div class="page-title"><div><div class="eyebrow">ASSESSMENT METHODOLOGY</div><h1>Clarity at every step</h1><p>What we measure, how we assess it, and where the evidence ends.</p></div></div>
 <div class="two-col"><article class="panel prose"><h2>How assessment works</h2><p>We resolve a target, reject non-public addresses by default, and connect to an approved address with the requested hostname. A trusted handshake checks the certificate chain, validity and hostname.</p><p>If certificate verification fails, a second handshake inspects the certificate at the same address. The report remains untrusted. No application data is requested.</p><h2>Deterministic risk</h2><p>A versioned rule policy adds transparent penalties for classical cryptography, missing evidence, weak keys, certificate problems and legacy TLS. The sum is capped at 100. Failed scans receive no score.</p><p>No machine-learning confidence, invented migration savings, or compliance certification is generated.</p></article>
-<article class="panel prose"><h2>What a scan cannot prove</h2><p>One handshake does not enumerate all supported ciphers or protocols. The standard Python TLS API does not expose the negotiated TLS 1.3 group. Certificate revocation and every signature in the trust chain are not separately inventoried.</p><p>Classical authentication can be identified even when key exchange is unknown. Harvest-now-decrypt-later exposure depends on key exchange, not the certificate signature alone.</p><h2>Standards references</h2><p><a href="https://csrc.nist.gov/pubs/fips/203/final" target="_blank" rel="noreferrer">FIPS 203 · ML-KEM ↗</a><br><a href="https://csrc.nist.gov/pubs/fips/204/final" target="_blank" rel="noreferrer">FIPS 204 · ML-DSA ↗</a><br><a href="https://csrc.nist.gov/pubs/fips/205/final" target="_blank" rel="noreferrer">FIPS 205 · SLH-DSA ↗</a><br><a href="https://cyclonedx.org/capabilities/cbom/" target="_blank" rel="noreferrer">CycloneDX cryptographic inventory ↗</a></p></article></div>
+<article class="panel prose"><h2>What a scan cannot prove</h2><p>One handshake does not enumerate all supported ciphers or protocols. Python 3.15+ can report the negotiated TLS 1.3 group directly when the runtime supplies it. Older runtimes report it as unknown. Certificate revocation and every signature in the trust chain are not separately inventoried.</p><p>Classical authentication can be identified even when key exchange is unknown. Harvest-now-decrypt-later exposure depends on key exchange, not the certificate signature alone.</p><h2>Standards references</h2><p><a href="https://csrc.nist.gov/pubs/fips/203/final" target="_blank" rel="noreferrer">FIPS 203 · ML-KEM ↗</a><br><a href="https://csrc.nist.gov/pubs/fips/204/final" target="_blank" rel="noreferrer">FIPS 204 · ML-DSA ↗</a><br><a href="https://csrc.nist.gov/pubs/fips/205/final" target="_blank" rel="noreferrer">FIPS 205 · SLH-DSA ↗</a><br><a href="https://cyclonedx.org/capabilities/cbom/" target="_blank" rel="noreferrer">CycloneDX cryptographic inventory ↗</a></p></article></div>
 
 </section>
-<footer><span>QuantumShield <span class="footer-separator">/</span> Cryptographic intelligence</span><span>Reports stored locally</span></footer>
+<footer><span>QuantumShield <span class="footer-separator" aria-hidden="true">/</span> Built by Pulind Gadhia</span><span>Reports stored locally</span></footer>
 </div></main></div>
 <dialog id="detail-dialog" aria-labelledby="detail-title"><div class="modal-head"><div><div class="eyebrow">ENDPOINT ASSESSMENT</div><h2 id="detail-title"></h2></div><button id="close-dialog" class="icon-button" aria-label="Close assessment"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#close"/></svg></button></div><div id="detail-content"></div></dialog>
 <dialog id="key-dialog" aria-labelledby="key-title"><form id="key-form"><div class="explainer-icon"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#key"/></svg></div><h2 id="key-title">Connect to your workspace</h2><p class="note">Enter the API key configured for this server. It stays in this tab's memory only.</p><label for="api-key">API key</label><input id="api-key" type="password" autocomplete="off" required><div class="form-row"><button type="button" id="cancel-key">Cancel</button><button class="primary" type="submit">Connect <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#arrow"/></svg></button></div></form></dialog>
+<dialog id="account-dialog" aria-labelledby="account-title">
+  <form id="account-form">
+    <div class="panel-heading">
+      <div><h2 id="account-title">Sign in to QuantumShield</h2><p>Run scans and access your saved reports.</p></div>
+      <button class="icon-button" id="close-account" type="button" aria-label="Close sign in">×</button>
+    </div>
+    <button id="google-signin" class="google-signin" type="button" hidden>Continue with Google</button>
+    <p id="account-error" class="account-error" role="alert" hidden></p>
+    <div id="password-signin">
+    <label for="account-username">Username</label>
+    <input id="account-username" autocomplete="username" autocapitalize="none"
+           minlength="3" maxlength="32" required>
+    <label for="account-password">Password</label>
+    <input id="account-password" type="password" autocomplete="current-password" maxlength="128" required>
+    <p id="account-password-note" class="note" hidden>Use at least 15 characters.</p>
+    <button class="primary" id="account-submit" type="submit">Sign in</button>
+    <button class="text-button" id="account-mode" type="button" hidden>Create an account</button>
+    </div>
+  </form>
+</dialog>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </body></html>

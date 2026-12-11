@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 import re
 
-POLICY_VERSION = "2.2.0"
+POLICY_VERSION = "2.3.0"
 
 
 @dataclass
@@ -25,7 +25,18 @@ def _algorithm_name(name):
 
 
 def is_pqc_kem(name):
-    return bool(re.fullmatch(r'(?:X25519|SECP256R1|SECP384R1|P256|P384)?(?:MLKEM(?:512|768|1024)?|(?:CRYSTALS)?KYBER(?:512|768|1024)?)', _algorithm_name(name)))
+    return _algorithm_name(name) in {
+        'MLKEM512', 'MLKEM768', 'MLKEM1024',
+        'X25519MLKEM768', 'SECP256R1MLKEM768', 'SECP384R1MLKEM1024',
+    }
+
+
+def is_classical_kex(name):
+    return _algorithm_name(name) in {
+        'RSA', 'ECDHE', 'DHE', 'ECDH', 'DH', 'X25519', 'X448',
+        'SECP256R1', 'SECP384R1', 'SECP521R1', 'PRIME256V1', 'P256', 'P384', 'P521',
+        'FFDHE2048', 'FFDHE3072', 'FFDHE4096', 'FFDHE6144', 'FFDHE8192',
+    }
 
 
 def is_pqc_signature(name):
@@ -59,7 +70,7 @@ def validate_quantum_safety(tls_version, cipher_suite, key_exchange, signature_a
     cert = (cert_type or "UNKNOWN").upper()
     cipher = (cipher_suite or "UNKNOWN").upper().replace("_", "-")
     pq_kex, pq_sig, pq_key = is_pqc_kem(kex), is_pqc_signature(sig), is_pqc_signature(cert)
-    classical_kex = kex in {'RSA', 'ECDHE', 'DHE', 'ECDH', 'DH', 'X25519', 'X448'}
+    classical_kex = is_classical_kex(kex)
     classical_key = cert in {'RSA', 'ECC', 'ECDSA', 'DSA', 'ED25519', 'ED448'}
     classical_sig = is_classical_signature(sig)
     classical_auth = classical_key or classical_sig
@@ -78,7 +89,7 @@ def validate_quantum_safety(tls_version, cipher_suite, key_exchange, signature_a
         add(40, "FAIL: Classical key exchange is vulnerable to a sufficiently capable quantum computer.", "Evaluate interoperable ML-KEM hybrid key exchange and verify the negotiated group.")
         result.hndl_exposure = "HIGH"
     else:
-        add(20, "UNKNOWN: Negotiated key exchange is not observable with this scanner.", "Verify the negotiated TLS group using server telemetry or a PQC-capable inspection tool.")
+        add(20, "UNKNOWN: The negotiated key exchange was unavailable or is not classified by this policy.", "Verify the negotiated TLS group using server telemetry or a PQC-capable inspection tool.")
     if classical_auth:
         add(30, "FAIL: Classical certificate authentication remains quantum-vulnerable.", "Inventory certificate dependencies and plan migration to supported ML-DSA or SLH-DSA authentication.")
     elif pq_sig and pq_key:

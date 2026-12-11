@@ -12,6 +12,9 @@ const badge = (value, label) => `<span class="badge ${colors[value] || ''}">${es
 const date = value => value ? new Date(value).toLocaleString() : '—';
 const endpoint = scan => `${scan.target.includes(':') ? `[${scan.target}]` : scan.target}:${scan.port}`;
 let apiKey = '', page = 'overview', offset = 0, historyTotal = 0, activeScan = null, busy = false;
+let accountsEnabled = false, signupEnabled = false, username = null, registering = false;
+let googleLoginEnabled = false, passwordLoginEnabled = true;
+let returnPage = 'overview';
 let historyGeneration = 0, detailGeneration = 0, overviewGeneration = 0, toastTimer;
 
 function setTheme(theme) {
@@ -58,7 +61,11 @@ async function api(path, options = {}) {
     const detail = Array.isArray(body.detail)
       ? body.detail.map(error => `${error.loc.slice(1).join('.')}: ${error.msg}`).join('; ')
       : body.detail;
-    if (response.status === 401 && !$('key-dialog').open) $('key-dialog').showModal();
+    if (response.status === 401 && !path.startsWith('/api/auth/')) {
+      if (accountsEnabled && (username || apiKey)) location.reload();
+      else if (accountsEnabled) openAccount();
+      else if (!$('key-dialog').open) $('key-dialog').showModal();
+    }
     throw new Error(detail || `Request failed (${response.status}). Please try again.`);
   }
   return response;
@@ -81,6 +88,12 @@ function downloadJSON(value, filename) {
 }
 async function navigate(next) {
   if (!pageNames[next]) next = 'overview';
+  const needsAccount = accountsEnabled && !username && !apiKey;
+  if (needsAccount && ['scanner', 'history'].includes(next)) {
+    returnPage = next;
+    openAccount();
+    return;
+  }
   page = next;
   clearError();
   document.querySelectorAll('.page').forEach(element => { element.hidden = element.id !== `page-${next}`; });
@@ -90,9 +103,10 @@ async function navigate(next) {
     else element.removeAttribute('aria-current');
   });
   $('breadcrumb').textContent = pageNames[next];
+  $('overview-data').hidden = needsAccount;
   history.replaceState(null, '', `#${next}`);
   try {
-    if (next === 'overview') await loadOverview();
+    if (next === 'overview' && !needsAccount) await loadOverview();
     if (next === 'history') await loadHistory();
   } catch (error) { showError(error); }
 }
@@ -183,6 +197,39 @@ async function loadHistory() {
   $('next').disabled = offset + 25 >= result.total;
 }
 function targetList() { return [...new Set($('targets').value.split(/\r?\n/).map(value => value.trim()).filter(Boolean))]; }
+
+function parseWebsite(value) {
+  const input = value.trim();
+  if (!input.includes('://')) return { host: input, port: null };
+  let url;
+  try { url = new URL(input); }
+  catch { throw new Error('Enter a valid HTTPS URL or hostname.'); }
+  if (url.protocol !== 'https:' || url.username || url.password || !url.hostname) {
+    throw new Error('Use an HTTPS address without a username or password.');
+  }
+  return { host: url.hostname, port: Number(url.port || 443) };
+}
+
+async function prepareScan(event) {
+  event.preventDefault();
+  const feedback = $('quick-error');
+  feedback.hidden = true;
+  try {
+    const target = parseWebsite($('quick-target').value);
+    if (!target.host || /\s/.test(target.host)) throw new Error('Enter one website address to get started.');
+    if (busy) throw new Error('A scan is already running. Open Endpoint scanner to view its progress.');
+    $('targets').value = target.host;
+    $('port').value = target.port || 443;
+    $('targets').dispatchEvent(new Event('input'));
+    await navigate('scanner');
+    if (page === 'scanner') $('scan-button').focus();
+  } catch (error) {
+    feedback.textContent = error.message;
+    feedback.hidden = false;
+  }
+}
+
+$('quick-scan').addEventListener('submit', prepareScan);
 $('targets').addEventListener('input', () => {
   const count = targetList().length;
   $('target-count').textContent = `${count} / 10`;
@@ -192,9 +239,20 @@ $('scan-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (busy) return;
   clearError();
-  const targets = targetList();
   const port = Number($('port').value);
-  if (!targets.length || targets.length > 10) { showError(new Error('Enter between 1 and 10 distinct endpoints.')); return; }
+  let targets;
+  try {
+    const addresses = targetList().map(parseWebsite);
+    if (addresses.some(target => target.port !== null && target.port !== port)) {
+      $('port').closest('details').open = true;
+      throw new Error('Use the same port in the website URLs and connection settings, or enter only hostnames.');
+    }
+    targets = [...new Set(addresses.map(target => target.host))];
+    if (!targets.length || targets.length > 10) throw new Error('Enter between 1 and 10 distinct websites.');
+  } catch (error) {
+    showError(error);
+    return;
+  }
   busy = true;
   $('scan-button').disabled = true;
   $('scan-button').innerHTML = '<span class="spinner" aria-hidden="true"></span> Assessing endpoints…';
@@ -202,11 +260,13 @@ $('scan-form').addEventListener('submit', async event => {
   $('port').disabled = true;
   $('batch-results').replaceChildren();
   let successful = 0;
+  let saved;
   try {
     for (let index = 0; index < targets.length; index++) {
       $('scan-progress').innerHTML = `Assessing ${index + 1} of ${targets.length}: <strong>${escapeHTML(targets[index])}</strong><progress aria-label="Batch progress" value="${index}" max="${targets.length}"></progress>`;
       try {
         const result = await json('/api/scan/', { method: 'POST', body: JSON.stringify({ target: targets[index], port }) });
+        saved = result;
         if (!result.scan_error) successful++;
         $('batch-results').insertAdjacentHTML('beforeend', `<div class="batch-row"><strong>${escapeHTML(result.target)}</strong>${badge(result.quantum_status, result.scan_error ? 'Scan failed' : labels[result.quantum_status])}<button class="text-button" data-scan="${result.id}">View report ${icon('arrow')}</button></div>`);
       } catch (error) {
@@ -217,9 +277,13 @@ $('scan-form').addEventListener('submit', async event => {
   } finally {
     busy = false;
     $('scan-button').disabled = false;
-    $('scan-button').innerHTML = `${icon('scan')} Run assessment`;
+    $('scan-button').innerHTML = `${icon('scan')} Run scan`;
     $('targets').disabled = false;
     $('port').disabled = false;
+  }
+  if (targets.length === 1 && saved && page === 'scanner' && !$('key-dialog').open && !$('account-dialog').open) {
+    try { await openScan(saved.id); }
+    catch (error) { showError(error); }
   }
 });
 function detailFields(fields) {
@@ -247,6 +311,8 @@ async function openScan(id) {
   const explanation = explainScan(scan);
   const fields = [
     ['TLS protocol', scan.tls_version], ['Cipher suite', scan.cipher_suite], ['Key exchange', scan.key_exchange],
+    ['Key exchange evidence', ({ negotiated_group: 'Read directly from the connection', cipher_metadata: 'TLS library cipher metadata' })[scan.key_exchange_source] || 'Unavailable'],
+    ['TLS library', scan.tls_library],
     ['Certificate signature', scan.signature_alg], ['Public key', scan.key_size ? `${scan.cert_type} · ${scan.key_size} bits` : scan.cert_type],
     ['Certificate verification', scan.scan_error ? 'Not completed' : scan.cert_valid ? 'Trusted' : 'Failed'],
     ['Certificate expires', scan.cert_expiry === 'UNKNOWN' ? 'Unknown' : date(scan.cert_expiry)],
@@ -272,10 +338,18 @@ async function openScan(id) {
         <span class="plain-result-icon">${icon(explanation.tone === 'verified' ? 'shield' : 'alert')}</span>
         <div><h3>${escapeHTML(explanation.headline)}</h3><p>${escapeHTML(explanation.description)}</p></div>
       </div>
+      <div class="report-guidance">
+        <section>
+          <h3>What to do next</h3>
+          <ol class="plain-actions">${explanation.actions.map(action => `<li>${escapeHTML(action)}</li>`).join('')}</ol>
+        </section>
+        <section class="report-precaution">
+          <h3>Precautions for visitors</h3>
+          <p>${escapeHTML(explanation.precaution)}</p>
+        </section>
+      </div>
       <h3>What we checked</h3>
       <dl class="plain-checks">${explanation.checks.map(([label, value, meaning]) => `<div><dt>${escapeHTML(label)}</dt><dd><strong>${escapeHTML(value)}</strong><p>${escapeHTML(meaning)}</p></dd></div>`).join('')}</dl>
-      <h3>What to do next</h3>
-      <ol class="plain-actions">${explanation.actions.map(action => `<li>${escapeHTML(action)}</li>`).join('')}</ol>
       <div class="callout">${icon('info')}<div><strong>What this scan covers</strong><br>${escapeHTML(explanation.scope)}${scan.resolved_ip ? `<br>Server address: ${escapeHTML(scan.resolved_ip)}` : ''}</div></div>
     </div>
     <div class="report-pane" id="report-findings" role="tabpanel" aria-labelledby="tab-findings" hidden>
@@ -323,6 +397,7 @@ document.addEventListener('click', async event => {
           report.headline, report.description, '', 'What we checked',
           ...report.checks.map(([label, value, meaning]) => `${label}: ${value}\n  ${meaning}`),
           '', 'What to do next', ...report.actions.map((action, index) => `${index + 1}. ${action}`),
+          '', 'Precautions for visitors', report.precaution,
           '', 'What this scan covers', report.scope, ''
         ];
         saveBlob(new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' }), `scan-${id}-summary.txt`);
@@ -375,7 +450,95 @@ $('export-csv').onclick = () => download(`/api/scan/export.csv?${historyParams()
 $('key-button').onclick = () => $('key-dialog').showModal();
 $('cancel-key').onclick = () => $('key-dialog').close();
 $('key-form').onsubmit = async event => {
-  event.preventDefault(); apiKey = $('api-key').value; $('api-key').value = ''; $('key-dialog').close(); await navigate(page);
+  event.preventDefault();
+  apiKey = $('api-key').value;
+  $('api-key').value = '';
+  $('key-dialog').close();
+  if ($('account-dialog').open) $('account-dialog').close();
+  updateAccountButton();
+  await navigate(returnPage);
+};
+
+function updateAccountButton() {
+  $('account-button').hidden = !accountsEnabled;
+  $('account-button').textContent = username || apiKey ? 'Sign out' : 'Sign in';
+  $('account-name').textContent = apiKey ? 'Admin' : username || '';
+  $('account-name').hidden = !accountsEnabled || !(username || apiKey);
+}
+
+function setAccountMode(create) {
+  registering = create;
+  $('account-title').textContent = create ? 'Create a QuantumShield account' : 'Sign in to QuantumShield';
+  $('account-submit').textContent = create ? 'Create account' : 'Sign in';
+  $('account-mode').textContent = create ? 'Already have an account? Sign in' : 'Create an account';
+  $('account-password').autocomplete = create ? 'new-password' : 'current-password';
+  $('account-password').minLength = create ? 15 : 1;
+  $('account-password-note').hidden = !create;
+  $('account-error').hidden = true;
+}
+
+function openAccount() {
+  if ($('account-dialog').open) return;
+  setAccountMode(false);
+  $('google-signin').hidden = !googleLoginEnabled;
+  $('password-signin').hidden = !passwordLoginEnabled;
+  $('account-mode').hidden = !signupEnabled;
+  $('account-dialog').showModal();
+}
+
+$('close-account').onclick = () => $('account-dialog').close();
+$('account-dialog').addEventListener('close', () => { $('account-password').value = ''; });
+$('account-mode').onclick = () => setAccountMode(!registering);
+$('google-signin').onclick = async () => {
+  const button = $('google-signin');
+  button.disabled = true;
+  $('account-error').hidden = true;
+  try {
+    const result = await json('/api/auth/google/start', {method: 'POST', body: '{}'});
+    location.assign(result.authorization_url);
+  } catch (error) {
+    $('account-error').textContent = error.message;
+    $('account-error').hidden = false;
+    button.disabled = false;
+  }
+};
+$('account-button').onclick = async () => {
+  if (!username && !apiKey) {
+    returnPage = page;
+    openAccount();
+    return;
+  }
+  try {
+    if (username) await json('/api/auth/logout', { method: 'POST' });
+    location.assign('/');
+  } catch (error) {
+    showError(error);
+  }
+};
+$('account-form').onsubmit = async event => {
+  event.preventDefault();
+  if ($('account-submit').disabled) return;
+  $('account-submit').disabled = true;
+  $('account-mode').disabled = true;
+  $('account-error').hidden = true;
+  try {
+    const result = await json(registering ? '/api/auth/register' : '/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: $('account-username').value.trim(), password: $('account-password').value })
+    });
+    username = result.username;
+    apiKey = '';
+    $('account-dialog').close();
+    updateAccountButton();
+    await navigate(returnPage);
+  } catch (error) {
+    $('account-error').textContent = error.message;
+    $('account-error').hidden = false;
+  } finally {
+    $('account-password').value = '';
+    $('account-submit').disabled = false;
+    $('account-mode').disabled = false;
+  }
 };
 document.querySelector('.skip-link').addEventListener('click', event => {
   event.preventDefault();
@@ -391,7 +554,30 @@ window.addEventListener('hashchange', () => navigate(location.hash.slice(1)));
     $('connection').textContent = health.status === 'ok' ? 'System online' : 'Unavailable';
     $('connection-status').classList.toggle('offline', health.status !== 'ok');
     $('key-button').hidden = !health.api_key_required;
-    if (health.api_key_required) $('key-dialog').showModal();
+    accountsEnabled = health.accounts_enabled;
+    signupEnabled = health.signup_enabled;
+    googleLoginEnabled = health.google_login_enabled;
+    passwordLoginEnabled = health.password_login_enabled !== false;
+    if (accountsEnabled) {
+      username = (await json('/api/auth/me')).username;
+      updateAccountButton();
+      const initialPage = location.hash.slice(1) || 'overview';
+      if (!username && ['scanner', 'history'].includes(initialPage)) await navigate('overview');
+      await navigate(initialPage);
+      const signInError = new URLSearchParams(location.search).get('signin');
+      const errors = new Map([
+        ['expired', 'This sign-in request expired. Choose Continue with Google to start again.'],
+        ['cancelled', 'Google sign-in was cancelled. You can try again.'],
+        ['failed', 'Google sign-in could not be verified. Please try again.'],
+        ['closed', 'New accounts are closed. Existing accounts can still sign in.']
+      ]);
+      if (errors.has(signInError)) {
+        history.replaceState(null, '', location.pathname + location.hash);
+        openAccount();
+        $('account-error').textContent = errors.get(signInError);
+        $('account-error').hidden = false;
+      }
+    } else if (health.api_key_required) $('key-dialog').showModal();
     else await navigate(location.hash.slice(1) || 'overview');
   } catch (error) {
     $('connection').textContent = 'Offline'; $('connection-status').classList.add('offline'); showError(error);

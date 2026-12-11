@@ -6,7 +6,7 @@ The [hosted QuantumShield dashboard](https://quantumshield-production-a3e24203.u
 
 ## Quick start
 
-Requirements: Python 3.11 or newer and pip. The dashboard runs without a Node build or external frontend assets.
+Requirements: Python 3.11 or newer and pip. Use Python 3.15 or newer for direct TLS 1.3 key-exchange evidence. The dashboard runs without a Node build or external frontend assets.
 
 ```bash
 git clone https://github.com/PulindGadhia/quantumshield-pqc-scanner.git
@@ -42,7 +42,7 @@ Open [the dashboard](http://127.0.0.1:8000). Go to **Endpoint scanner**, enter a
 
 Risk scores range from 0 to 100 and help prioritize follow-up. Reports show the rules that contributed to the score. Comparisons mark changes in scoring policy and omit the risk delta when the two versions differ.
 
-Each scan covers one negotiated connection to one address and port. Backend servers and regions may return different results. The Python TLS API used here does not expose the negotiated TLS 1.3 key-exchange group, so QuantumShield marks it unknown. A scan does not enumerate every available cipher, check certificate revocation, inspect website content, or certify quantum readiness. See the [Python SSL documentation](https://docs.python.org/3/library/ssl.html) and [TLS 1.3 specification](https://www.rfc-editor.org/rfc/rfc9846.html).
+Each scan covers one negotiated connection to one address and port. Backend servers and regions may return different results. On Python 3.15 or newer the scanner reads the TLS 1.3 key-exchange group directly from the connection and recognizes the RFC 10024 hybrid ML-KEM groups. When the runtime cannot report the group, or the policy does not recognize it, the assessment shows the key-exchange classification as unknown. The certificate check and key-exchange assessment answer different questions. A scan does not enumerate every available cipher, check certificate revocation, inspect website content, or certify quantum readiness. See the [Python SSL documentation](https://docs.python.org/3/library/ssl.html#ssl.SSLSocket.group), [TLS 1.3 specification](https://www.rfc-editor.org/rfc/rfc9846.html), and [hybrid key agreement specification](https://www.rfc-editor.org/rfc/rfc10024.html).
 
 ## CLI and API
 
@@ -69,6 +69,26 @@ Repeat `--target` for multiple endpoints. The CLI reads `QUANTUMSHIELD_API_KEY` 
 | `GET /api/dashboard/stats` | Read dashboard statistics |
 
 ## Storage and configuration
+
+### User accounts
+
+Set `QUANTUMSHIELD_ACCOUNTS_ENABLED=true` to enable username and password sign-in. Leave `QUANTUMSHIELD_ALLOW_PRIVATE_TARGETS=false`. Visitors can see the landing page before signing in. Signed-in users see only their own dashboard and reports, with HTTPS scanning on port 443 and up to 12 targets per hour per account. The scanner also caps total account traffic at 120 targets per hour.
+
+Sign-up is enabled in account mode unless `QUANTUMSHIELD_SIGNUP_ENABLED=false`. Passwords must be at least 15 characters. Accounts currently use usernames and have no self-service password reset. The existing API key still gives the operator access to prior scans and account reports. Sign-in stores a 12-hour session in an HTTP-only cookie, and the database stores only the token hash. Use HTTPS for shared deployments.
+
+For Railway, add the account-mode variables to the service and keep its existing API key and persistent volume. Startup adds ownership to existing SQLite databases. Historical scans are available through the admin API key.
+
+#### Google sign-in
+
+Create a **Web application** OAuth client in [Google Cloud Console](https://console.cloud.google.com/auth/clients) and add this authorized redirect URI for the hosted instance:
+
+```text
+https://quantumshield-production-a3e24203.up.railway.app/api/auth/google/callback
+```
+
+Set `QUANTUMSHIELD_ACCOUNTS_ENABLED=true` and add `QUANTUMSHIELD_GOOGLE_CLIENT_ID`, `QUANTUMSHIELD_GOOGLE_CLIENT_SECRET` and `QUANTUMSHIELD_GOOGLE_REDIRECT_URI` to the Railway service variables. For local testing, register the exact local callback, such as `http://127.0.0.1:8001/api/auth/google/callback`, in Google Cloud. Use the corresponding redirect value in the local server environment. The browser must open the same host and port.
+
+**Continue with Google** creates an account on the first successful sign-in while signup is open. The same Google account returns to the same scan history. SQLite stores the Google account identifier and the QuantumShield session. QuantumShield requests only the `openid` scope and does not store Google tokens. Existing username accounts remain separate. To offer Google-only sign-in on a new installation, set `QUANTUMSHIELD_PASSWORD_LOGIN_ENABLED=false` after configuring Google.
 
 The server binds to loopback by default. It stores new assessments in `data/quantumshield.db`, which is created on startup and excluded from source control. The server blocks private addresses by default and connects only to IP addresses validated during DNS resolution. Runtime settings are read from environment variables. See [the example configuration](.env.example) for the timeout, scan capacity, SQLite location, host allowlist, and optional API key.
 

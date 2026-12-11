@@ -13,10 +13,11 @@ from cryptography.x509.oid import NameOID
 
 import config
 import tls_scanner
+from quantum_validator import validate_quantum_safety
 
 
 @contextmanager
-def tls_server(tmp_path, mode):
+def tls_server(tmp_path, mode, group=None):
     now=datetime.now(timezone.utc)
     key=ec.generate_private_key(ec.SECP256R1()) if mode == 'ecc' else rsa.generate_private_key(public_exponent=65537,key_size=2048)
     ca_key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
@@ -42,6 +43,9 @@ def tls_server(tmp_path, mode):
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain(cert_path,key_path)
     if mode == 'tls12':
         ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    if group:
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+        ctx.set_groups(group)
     listener=socket.socket();listener.bind(('127.0.0.1',0));listener.listen();listener.settimeout(.1)
     stopped=threading.Event()
     def serve():
@@ -88,3 +92,32 @@ def test_real_certificate_verification(tmp_path,monkeypatch,mode):
         assert result.subject_alt_names==['localhost']
         assert len(resolved)==1 # Verification fallback must not perform a second DNS lookup.
         if mode=='expired':assert result.days_until_expiry<0
+
+
+@pytest.mark.skipif(not hasattr(ssl.SSLSocket, "group"), reason="Requires Python 3.15 TLS group API")
+@pytest.mark.parametrize(("group", "expected"), [
+    ("X25519", "NOT_PQC_READY"),
+    ("X25519MLKEM768", "TRANSITIONAL"),
+])
+def test_observed_group_from_real_tls13_handshake(tmp_path, monkeypatch, group, expected):
+    probe = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    try:
+        probe.set_groups(group)
+    except ssl.SSLError:
+        pytest.skip(f"Runtime does not support {group}")
+    monkeypatch.setattr(config, "ALLOW_PRIVATE_TARGETS", True)
+    with tls_server(tmp_path, "trusted", group) as (port, ca_path):
+        real_context = ssl.create_default_context(cafile=str(ca_path))
+        real_context.set_groups(group)
+        monkeypatch.setattr(tls_scanner, "_context", lambda verify=True: real_context)
+        result = tls_scanner.scan_tls("localhost", port, timeout=3)
+
+    assert result.error is None
+    assert result.cert_valid
+    assert result.key_exchange.upper() == group.upper()
+    assert result.key_exchange_source == "negotiated_group"
+    assessment = validate_quantum_safety(
+        result.tls_version, result.cipher_suite, result.key_exchange, result.signature_alg,
+        result.cert_type, result.key_size, cert_valid=result.cert_valid,
+    )
+    assert assessment.quantum_status == expected

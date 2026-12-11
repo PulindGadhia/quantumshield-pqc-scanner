@@ -23,6 +23,8 @@ class TLSScanData:
     tls_version: str = "UNKNOWN"
     cipher_suite: str = "UNKNOWN"
     key_exchange: str = "UNKNOWN"
+    key_exchange_source: Optional[str] = None
+    tls_library: str = ssl.OPENSSL_VERSION
     signature_alg: str = "UNKNOWN"
     cert_type: str = "UNKNOWN"
     key_size: int = 0
@@ -70,8 +72,17 @@ def _handshake(result, entry, ctx, deadline):
             result.tls_version = tls.version() or "UNKNOWN"
             cipher = tls.cipher()
             result.cipher_suite = cipher[0] if cipher else "UNKNOWN"
-            cipher_metadata = next((entry for entry in ctx.get_ciphers() if entry['name'] == result.cipher_suite), {})
-            result.key_exchange = _extract_kex(result.tls_version, cipher_metadata.get('kea'))
+            if result.tls_version == "TLSv1.3":
+                group_reader = getattr(tls, 'group', None)
+                group = group_reader() if group_reader else None
+                if group:
+                    result.key_exchange = group
+                    result.key_exchange_source = 'negotiated_group'
+            else:
+                metadata = next((item for item in ctx.get_ciphers() if item['name'] == result.cipher_suite), {})
+                result.key_exchange = _extract_kex(result.tls_version, metadata.get('kea'))
+                if result.key_exchange != "UNKNOWN":
+                    result.key_exchange_source = 'cipher_metadata'
             result.resolved_ip = address[0]
             der = tls.getpeercert(binary_form=True)
             if not der:
@@ -108,7 +119,7 @@ def scan_tls(target: str, port: int = 443, timeout: Optional[float] = None) -> T
             raise last_error
         if result.key_exchange == "UNKNOWN":
             if result.tls_version == "TLSv1.3":
-                result.evidence_notes.append("The Python TLS API does not expose the negotiated TLS 1.3 group. The cipher name cannot establish PQC key exchange.")
+                result.evidence_notes.append("This runtime did not report the TLS 1.3 key exchange group. The cipher name cannot establish quantum resistance.")
             else:
                 result.evidence_notes.append("The TLS library did not identify a recognized key exchange for this connection.")
         result.evidence_notes.append("Observed one negotiated connection and the leaf certificate. This is not a full protocol/cipher enumeration, revocation check, or compliance certification.")
