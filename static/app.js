@@ -115,10 +115,38 @@ function empty(title, text, action = false) {
 }
 function table(items) {
   if (!items.length) return empty('Your inventory starts here', 'Run your first assessment to understand the cryptography behind an endpoint.', true);
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Scan results, scroll horizontally for more columns"><table><thead><tr><th>Endpoint</th><th>Protocol</th><th>Quantum readiness</th><th>Risk score</th><th>Scanned</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${items.map(scan => {
+  const rows = items.map(scan => {
     const stamp = new Date(scan.scanned_at);
-    return `<tr><td><div class="endpoint-cell"><span class="endpoint-icon">${icon('globe')}</span><div><button class="target-link" data-scan="${scan.id}">${escapeHTML(scan.target)}</button><span class="endpoint-meta">Port ${scan.port} <span aria-hidden="true">·</span> ${escapeHTML(scan.cert_type)} certificate</span></div></div></td><td><span class="pill">${escapeHTML(scan.tls_version.replace('TLSv', 'TLS '))}</span></td><td>${badge(scan.quantum_status, scan.scan_error ? 'Scan failed' : labels[scan.quantum_status])}</td><td>${scan.risk_score == null ? '<span class="muted">Unscored</span>' : `<div class="score-cell ${colors[scan.risk_level] || ''}"><strong>${scan.risk_score}</strong><progress value="${scan.risk_score}" max="100" aria-label="Risk score ${scan.risk_score} of 100"></progress><span class="endpoint-meta">${escapeHTML(scan.risk_level.toLowerCase())}</span></div>`}</td><td class="date-cell">${escapeHTML(stamp.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }))}<small>${escapeHTML(stamp.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }))}</small></td><td><button class="row-action" data-scan="${scan.id}" aria-label="Open scan ${scan.id}">${icon('arrow')}</button></td></tr>`;
-  }).join('')}</tbody></table></div>`;
+    const protocol = (scan.tls_version || 'Unknown').replace('TLSv', 'TLS ');
+    const formattedDate = stamp.toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
+    const formattedTime = stamp.toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit'});
+    const readiness = scan.scan_error ? 'Scan failed' : labels[scan.quantum_status];
+    const risk = scan.risk_score == null ? '<span class="muted">Unscored</span>' :
+      `<div class="score-cell ${colors[scan.risk_level] || ''}">
+        <strong>${scan.risk_score}</strong>
+        <progress value="${scan.risk_score}" max="100" aria-label="Risk score ${scan.risk_score} of 100"></progress>
+        ${scan.risk_level ? `<span class="endpoint-meta">${escapeHTML(scan.risk_level.toLowerCase())}</span>` : ''}
+      </div>`;
+    return `<tr role="row">
+      <td role="cell" class="scan-host"><div class="endpoint-cell">
+        <span class="endpoint-icon">${icon('globe')}</span>
+        <div><button class="target-link" data-scan="${scan.id}">${escapeHTML(scan.target)}</button>
+        <span class="endpoint-meta">Port ${scan.port} <span aria-hidden="true">·</span> ${escapeHTML(scan.cert_type)} certificate</span></div>
+      </div></td>
+      <td role="cell"><span class="scan-mobile-label">Protocol</span><span class="pill">${escapeHTML(protocol)}</span></td>
+      <td role="cell"><span class="scan-mobile-label">Quantum readiness</span>${badge(scan.quantum_status, readiness)}</td>
+      <td role="cell"><span class="scan-mobile-label">Risk score</span>${risk}</td>
+      <td role="cell" class="date-cell"><span class="scan-mobile-label">Scanned</span>${escapeHTML(formattedDate)}<small>${escapeHTML(formattedTime)}</small></td>
+      <td role="cell" class="scan-open"><button class="row-action" data-scan="${scan.id}" aria-label="Open scan ${scan.id}">${icon('arrow')}</button></td>
+    </tr>`;
+  }).join('');
+  return `<div class="table-wrap" role="region" aria-label="Scan results" tabindex="0">
+    <table class="scan-table" role="table" aria-label="Saved scans">
+      <thead role="rowgroup"><tr role="row">${['Endpoint', 'Protocol', 'Quantum readiness', 'Risk score', 'Scanned'].map(label =>
+        `<th role="columnheader" scope="col">${label}</th>`).join('')}<th role="columnheader" scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody role="rowgroup">${rows}</tbody>
+    </table>
+  </div>`;
 }
 function readinessChart(stats) {
   const entries = [
